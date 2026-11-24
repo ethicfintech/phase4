@@ -107,7 +107,7 @@ import com.helger.peppol.uae.tdd.codelist.EUAETDDDocumentTypeCode;
 import com.helger.peppol.uae.tdd.codelist.EUAETDDReporterRole;
 import com.helger.peppol.uae.tdd.jaxb.PeppolUAETDD10Marshaller;
 import com.helger.peppol.uae.tdd.v100.TaxDataType;
-import com.helger.phive.peppol.PeppolValidationPintAE;
+import com.helger.phase4.peppol.server.validation.PintAERules;
 import com.helger.phive.xml.source.IValidationSourceXML;
 import com.helger.phive.xml.source.ValidationSourceXML;
 import com.helger.smpclient.peppol.SMPClientReadOnly;
@@ -131,9 +131,7 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
 
   private static ValidationExecutorSetRegistry <IValidationSourceXML> _createVESRegistry ()
   {
-    final ValidationExecutorSetRegistry <IValidationSourceXML> aRegistry = new ValidationExecutorSetRegistry <> ();
-    PeppolValidationPintAE.init (aRegistry);
-    return aRegistry;
+    return PintAERules.createRegistry ();
   }
 
   /**
@@ -177,16 +175,9 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
 
     final boolean bIsSelfBilling = sDocTypeURI.contains ("selfbilling");
     final String sLocalName = aUBLDoc.getDocumentElement ().getLocalName ();
-    final DVRCoordinate aVESID;
-    if ("Invoice".equals (sLocalName))
-      aVESID = bIsSelfBilling ? PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_SB_INVOICE_2026_05
-                              : PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_INVOICE_2026_05;
-    else
-      if ("CreditNote".equals (sLocalName))
-        aVESID = bIsSelfBilling ? PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_SB_CREDIT_NOTE_2026_05
-                                : PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_CREDIT_NOTE_2026_05;
-      else
-        return _notValidated ("the root element '" + sLocalName + "' is neither Invoice nor CreditNote");
+    final DVRCoordinate aVESID = PintAERules.getVESID (sLocalName, bIsSelfBilling);
+    if (aVESID == null)
+      return _notValidated ("the root element '" + sLocalName + "' is neither Invoice nor CreditNote");
 
     final IValidationExecutorSet <IValidationSourceXML> aVES = VES_REGISTRY.getOfID (aVESID);
     if (aVES == null)

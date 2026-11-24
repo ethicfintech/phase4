@@ -71,6 +71,7 @@ import com.helger.phase4.peppol.Phase4PeppolSendingReport;
 import com.helger.phase4.peppol.server.APConfig;
 import com.helger.phase4.peppol.server.reporting.TDDPartyNames;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
+import com.helger.phase4.peppol.server.validation.PintAERules;
 import com.helger.phase4.peppol.server.reporting.TDDResultNotifier;
 import com.helger.phase4.profile.peppol.Phase4PeppolHttpClientSettings;
 import com.helger.phase4.sender.EAS4UserMessageSendResult;
@@ -81,7 +82,6 @@ import com.helger.phive.api.executorset.ValidationExecutorSetRegistry;
 import com.helger.phive.api.result.ValidationResult;
 import com.helger.phive.api.result.ValidationResultList;
 import com.helger.phive.api.validity.IValidityDeterminator;
-import com.helger.phive.peppol.PeppolValidationPintAE;
 import com.helger.phive.xml.source.IValidationSourceXML;
 import com.helger.phive.xml.source.ValidationSourceXML;
 import com.helger.security.certificate.TrustedCAChecker;
@@ -140,8 +140,7 @@ public final class PeppolSender
   private static final ValidationExecutorSetRegistry <IValidationSourceXML> VES_REGISTRY;
   static
   {
-    VES_REGISTRY = new ValidationExecutorSetRegistry <> ();
-    PeppolValidationPintAE.init (VES_REGISTRY);
+    VES_REGISTRY = PintAERules.createRegistry ();
   }
 
   private PeppolSender ()
@@ -159,16 +158,9 @@ public final class PeppolSender
 
     final boolean bIsSelfBilling = sDocTypeID.contains ("selfbilling");
     final String sLocalName = aDocElement.getLocalName ();
-    final DVRCoordinate aVESID;
-    if ("Invoice".equals (sLocalName))
-      aVESID = bIsSelfBilling ? PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_SB_INVOICE_2026_05
-                              : PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_INVOICE_2026_05;
-    else
-      if ("CreditNote".equals (sLocalName))
-        aVESID = bIsSelfBilling ? PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_SB_CREDIT_NOTE_2026_05
-                                : PeppolValidationPintAE.VID_OPENPEPPOL_AE_PINT_CREDIT_NOTE_2026_05;
-      else
-        return new ArrayList <> ();
+    final DVRCoordinate aVESID = PintAERules.getVESID (sLocalName, bIsSelfBilling);
+    if (aVESID == null)
+      return new ArrayList <> ();
 
     final IValidationExecutorSet <IValidationSourceXML> aVES = VES_REGISTRY.getOfID (aVESID);
     if (aVES == null)
