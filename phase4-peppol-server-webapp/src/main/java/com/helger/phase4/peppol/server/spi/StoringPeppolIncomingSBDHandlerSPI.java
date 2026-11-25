@@ -74,6 +74,7 @@ import com.helger.phase4.logging.Phase4LoggerFactory;
 import com.helger.phase4.messaging.EAS4MessageMode;
 import com.helger.phase4.model.error.EEbmsError;
 import com.helger.phase4.peppol.Phase4PeppolSender;
+import com.helger.phase4.peppol.server.storage.AS4ResponseStore;
 import com.helger.phase4.peppol.server.api.PeppolSender;
 import com.helger.phase4.peppol.server.APConfig;
 import com.helger.phase4.peppol.server.reporting.MLSResultNotifier;
@@ -352,6 +353,7 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
       // Tell the ASP application the verdict (of the tax authority on a TDD, or
       // of the receiving Access Point on an invoice)
       final String sMLSSenderURI = aPeppolSBD.getSenderURIEncoded ();
+      AS4ResponseStore.storeDocument ("mls-received", String.valueOf (aPeppolSBD.getInstanceIdentifier ()), aUBLBytes);
       PhotonWorkerPool.getInstance ()
                       .run (CAS4.LIB_NAME + " Forward received MLS",
                             () -> MLSResultNotifier.notifyReceivedMLS (aUBLBytes, sMLSSenderURI));
@@ -682,10 +684,12 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
     final Phase4PeppolHttpClientSettings aHCS = new Phase4PeppolHttpClientSettings ();
     APConfig.applyHttpProxySettings (aHCS);
 
+    AS4ResponseStore.storeDocument ("mls-sent", String.valueOf (sOriginalInstanceID), sResponseXML.getBytes (StandardCharsets.UTF_8));
     final Element aPayload = DOMReader.readXMLDOM (sResponseXML.getBytes (StandardCharsets.UTF_8))
                                       .getDocumentElement ();
 
     final EAS4UserMessageSendResult eResult = Phase4PeppolSender.builder ()
+                                                                .rawResponseConsumer (AS4ResponseStore.create ("MLS to the sender"))
                                                                 .httpClientFactory (aHCS)
                                                                 .documentTypeID (aDocTypeID)
                                                                 .processID (aProcessID)
@@ -961,6 +965,7 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
     final byte [] aTDDBytes = buildInboundTDD (aUBLElement, sTransportHeaderID, bValidationFailed, bResubmit, aTypeOut);
     final EUAETDDDocumentTypeCode eTDDType = aTypeOut[0];
     // The TDD is validated before it is sent (UAE solution architecture)
+    AS4ResponseStore.storeDocument ("tdd-inbound", sTDDInstanceID, aTDDBytes);
     TDDValidation.assertValid (aTDDBytes);
     LOGGER.info ("Sending AE TDD of type " +
                  eTDDType.getID () +
@@ -994,6 +999,7 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
     final Wrapper <Phase4Exception> aTDDEx = new Wrapper <> ();
     final Wrapper <String> aTDDSignalErrors = new Wrapper <> ();
     final EAS4UserMessageSendResult eResult = Phase4PeppolSender.builder ()
+                                                                .rawResponseConsumer (AS4ResponseStore.create ("inbound TDD"))
                                                                 .sbdhInstanceIdentifier (sTDDInstanceID)
                                                                 .httpClientFactory (aHCS)
                                                                 .documentTypeID (aTDDDocTypeID)

@@ -68,6 +68,7 @@ import com.helger.phase4.peppol.Phase4PeppolSender;
 import com.helger.phase4.peppol.Phase4PeppolSender.PeppolUserMessageBuilder;
 import com.helger.phase4.peppol.Phase4PeppolSender.PeppolUserMessageSBDHBuilder;
 import com.helger.phase4.peppol.Phase4PeppolSendingReport;
+import com.helger.phase4.peppol.server.storage.AS4ResponseStore;
 import com.helger.phase4.peppol.server.APConfig;
 import com.helger.phase4.peppol.server.reporting.TDDPartyNames;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
@@ -673,6 +674,7 @@ public final class PeppolSender
                                                                                                                             sSeatID);
 
     final byte [] aTDDBytes = buildOutboundTDD (aDoc, sTransportHeaderID, eType);
+    AS4ResponseStore.storeDocument ("tdd-outbound", sTDDInstanceID, aTDDBytes);
     // The TDD is validated before it is sent (UAE solution architecture)
     TDDValidation.assertValid (aTDDBytes);
     LOGGER.info ("Sending outbound AE TDD of type " +
@@ -706,6 +708,7 @@ public final class PeppolSender
     final Wrapper <Phase4Exception> aTDDEx = new Wrapper <> ();
     final Wrapper <String> aTDDSignalErrors = new Wrapper <> ();
     final EAS4UserMessageSendResult eTDDResult = Phase4PeppolSender.builder ()
+                                                                   .rawResponseConsumer (AS4ResponseStore.create ("outbound TDD"))
                                                                    .sbdhInstanceIdentifier (sTDDInstanceID)
                                                                    .signalMsgConsumer ( (aSignalMsg,
                                                                                          aMessageMetadata,

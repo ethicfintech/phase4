@@ -154,6 +154,20 @@ public final class APConfig
     return getConfig ().getAsBoolean ("peppol.ae.tdd.validate", true);
   }
 
+  /**
+   * @return <code>true</code> if a single request may ask the send API to skip
+   *         the PINT AE check that runs before a document is sent
+   *         (<code>peppol.ae.presend.validation.skip-allowed=true</code>).
+   *         <code>false</code> (default): every document is checked and an
+   *         invalid one is never sent. Only meant for the tax authority test
+   *         cases in which an invalid invoice has to reach the receiving
+   *         Access Point.
+   */
+  public static boolean isAEPreSendValidationSkipAllowed ()
+  {
+    return getConfig ().getAsBoolean ("peppol.ae.presend.validation.skip-allowed", false);
+  }
+
   public static boolean isIncomingDumpEnabled ()
   {
     // Default false in production to avoid filling disk with bot traffic

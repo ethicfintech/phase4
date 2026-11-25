@@ -13,7 +13,17 @@ GATEWAY_FALLBACK_IMAGE=phase4-peppol:latest
 # - phase4.webhook.url: inbound invoices go to the app on this same server (nginx, port 8888)
 # - peppol.ae.tdd.receiver: the tax authority participant that receives the Tax Data Document
 #   (Peppol testbed value; replace with the FTA's production ID when MOF provides it)
-GATEWAY_OPTS="-Dphase4.webhook.url=http://172.17.0.1:8888/peppol/webhook -Dpeppol.ae.tdd.receiver=0242:000006-MLS.3001"
+# peppol.ae.tdd.receiver: where Tax Data Documents are sent.
+#   0242:000773-100      = FTA C5 sandbox (current: C5 TDD testing, Stage 3)
+#   0242:000006-MLS.3001 = OpenPeppol testbed (needed again for a testbed run)
+# phase4.incoming.dump=true: every AS4 message sent and received is stored under
+#   /home/ubuntu/data/as4dump (request, response, received message) - the evidence
+#   for the FTA test report. The folder is on the server's own disk: copy what is
+#   needed before the next deployment, and switch it off after the tests.
+# peppol.ae.presend.validation.skip-allowed=true: lets ONE request (header
+#   X-Skip-PreSend-Validation: true on /api/sendsbdh) send an invalid invoice, for
+#   test cases TS7/TS8. Remove after the tests.
+GATEWAY_OPTS="-Dphase4.webhook.url=http://172.17.0.1:8888/peppol/webhook -Dpeppol.ae.tdd.receiver=0242:000773-100 -Dphase4.incoming.dump=true -Dpeppol.ae.presend.validation.skip-allowed=true"
 
 # Traffic from the load balancer to this server is HTTPS, on three ports served by nginx:
 #   8442 = portal and API, 8443 = AS4 gateway, 8444 = SMP

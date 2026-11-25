@@ -39,6 +39,7 @@ import com.helger.peppol.security.PeppolTrustedCA;
 import com.helger.peppol.servicedomain.EPeppolNetwork;
 import com.helger.peppol.sml.ISMLInfo;
 import com.helger.peppolid.factory.PeppolIdentifierFactory;
+import com.helger.phase4.peppol.server.APConfig;
 import com.helger.phase4.logging.Phase4LoggerFactory;
 import com.helger.phase4.peppol.Phase4PeppolSendingReport;
 import com.helger.photon.api.IAPIDescriptor;
@@ -54,6 +55,8 @@ import com.helger.web.scope.IRequestWebScopeWithoutResponse;
 public final class APIPostSendSBDH extends AbstractVerifyingAPIExecutor
 {
   private static final Logger LOGGER = Phase4LoggerFactory.getLogger (APIPostSendSBDH.class);
+  /** Request header that asks to skip the pre-send check, see {@link APConfig#isAEPreSendValidationSkipAllowed()} */
+  public static final String HEADER_SKIP_PRESEND_VALIDATION = "X-Skip-PreSend-Validation";
 
   private final EPeppolNetwork m_eStage;
 
@@ -126,8 +129,20 @@ public final class APIPostSendSBDH extends AbstractVerifyingAPIExecutor
                  sCountryCodeC1 +
                  "'");
 
+    // Test cases of the tax authority need an invalid invoice to reach the
+    // receiving Access Point. That is only possible when the gateway is started
+    // with peppol.ae.presend.validation.skip-allowed=true AND the request asks
+    // for it with this header. Otherwise every document is checked.
+    final boolean bSkipPreSendValidation = APConfig.isAEPreSendValidationSkipAllowed () &&
+                                           "true".equalsIgnoreCase (aRequestScope.getRequest ()
+                                                                                 .getHeader (HEADER_SKIP_PRESEND_VALIDATION));
+    if (bSkipPreSendValidation)
+      LOGGER.warn ("Pre-send PINT-AE validation is SKIPPED for this request (header " +
+                   HEADER_SKIP_PRESEND_VALIDATION +
+                   ")");
+
     // Pre-send PINT-AE validation — extract UBL element from SBD and validate
-    if (sDocTypeIDValue != null && sDocTypeIDValue.contains ("@ae-1"))
+    if (!bSkipPreSendValidation && sDocTypeIDValue != null && sDocTypeIDValue.contains ("@ae-1"))
     {
       LOGGER.info ("Running pre-send PINT-AE validation for doctype: " + sDocTypeIDValue);
       Element aUBLElement = null;
