@@ -34,6 +34,9 @@ import com.helger.phase4.sender.IAS4RawResponseConsumer;
  * active when the message dump is switched on
  * (<code>phase4.incoming.dump=true</code>). The files are the evidence of a
  * transmission: what was sent and what the other side answered.
+ * <p>
+ * All files are written below <code>as4dump/yyyy/MM/dd</code> of the data
+ * directory (<code>global.datapath</code>), like the message dumps.
  */
 public final class AS4ResponseStore
 {
