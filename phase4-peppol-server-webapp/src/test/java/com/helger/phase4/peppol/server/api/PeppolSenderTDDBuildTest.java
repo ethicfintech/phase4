@@ -16,18 +16,21 @@
  */
 package com.helger.phase4.peppol.server.api;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import org.junit.Test;
 import org.w3c.dom.Document;
 
 import com.helger.peppol.uae.tdd.codelist.EUAETDDDocumentTypeCode;
+import com.helger.phase4.peppol.server.reporting.TDDIssueTime;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
 import com.helger.xml.serialize.read.DOMReader;
 
@@ -82,6 +85,30 @@ public final class PeppolSenderTDDBuildTest
                                                                                 EUAETDDDocumentTypeCode.RESUBMIT,
                                                                                 EUAETDDDocumentTypeCode.WITHDRAW })
       _buildAndValidate ("pint-ae-creditnote.xml", eType);
+  }
+
+  @Test
+  public void testSameIssueTimeGivesTheSameDocument () throws Exception
+  {
+    // A TDD that is sent again must be the document of the first attempt
+    final OffsetDateTime aIssued = TDDIssueTime.parse ("2026-12-02T09:01:04.912Z");
+    for (final String sName : new String [] { "pint-ae-invoice.xml", "pint-ae-creditnote.xml" })
+    {
+      final byte [] aFirst = PeppolSender.buildOutboundTDD (_read (sName),
+                                                            TRANSPORT_ID,
+                                                            EUAETDDDocumentTypeCode.SUBMIT,
+                                                            aIssued);
+      Thread.sleep (5);
+      final byte [] aAgain = PeppolSender.buildOutboundTDD (_read (sName),
+                                                            TRANSPORT_ID,
+                                                            EUAETDDDocumentTypeCode.SUBMIT,
+                                                            TDDIssueTime.parse (TDDIssueTime.format (aIssued)));
+      assertArrayEquals (sName + ": the second build differs from the first", aFirst, aAgain);
+      final String sTDD = new String (aFirst, StandardCharsets.UTF_8);
+      assertTrue (sName + ": issue date missing in\n" + sTDD, sTDD.contains (">2026-12-02</"));
+      assertTrue (sName + ": issue time missing in\n" + sTDD, sTDD.contains (">09:01:04.912Z</"));
+      assertEquals (sName + " is not valid", 0, TDDValidation.getErrors (aFirst).size ());
+    }
   }
 
   @Test

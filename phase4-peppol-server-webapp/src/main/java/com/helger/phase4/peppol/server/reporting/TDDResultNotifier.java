@@ -127,6 +127,53 @@ public final class TDDResultNotifier
                                    @Nullable final String sTDDInstanceID,
                                    @Nullable final String sTDDType)
   {
+    notifyResult (sDirection,
+                  sParticipantURI,
+                  aUBLElement,
+                  sTransportHeaderID,
+                  bSuccess,
+                  sMessage,
+                  sTDDInstanceID,
+                  sTDDType,
+                  null);
+  }
+
+  /**
+   * Post the TDD sending result to the ASP application. Never throws.
+   *
+   * @param sDirection
+   *        {@link #DIRECTION_OUTBOUND} or {@link #DIRECTION_INBOUND}
+   * @param sParticipantURI
+   *        URI encoded participant ID of our client
+   * @param aUBLElement
+   *        The Invoice or CreditNote root element the TDD was built from.
+   * @param sTransportHeaderID
+   *        The SBDH instance identifier of the invoice, used in the TDD.
+   * @param bSuccess
+   *        <code>true</code> if the TDD was sent and a valid AS4 receipt was
+   *        returned.
+   * @param sMessage
+   *        Details (TDD type on success, error text on failure).
+   * @param sTDDInstanceID
+   *        The SBDH instance identifier of the TDD itself. The MLS of the tax
+   *        authority refers to this ID.
+   * @param sTDDType
+   *        "S" (submit) or "F" (failed document)
+   * @param sTDDIssued
+   *        The issue date and time of the TDD (see {@link TDDIssueTime}). The
+   *        ASP application hands it back when the TDD has to be sent again,
+   *        so that the same document is sent.
+   */
+  public static void notifyResult (@NonNull final String sDirection,
+                                   @Nullable final String sParticipantURI,
+                                   @NonNull final Element aUBLElement,
+                                   @Nullable final String sTransportHeaderID,
+                                   final boolean bSuccess,
+                                   @Nullable final String sMessage,
+                                   @Nullable final String sTDDInstanceID,
+                                   @Nullable final String sTDDType,
+                                   @Nullable final String sTDDIssued)
+  {
     final String sUrl = APConfig.getWebhookTddResultUrl ();
     if (StringHelper.hasNoText (sUrl))
       return;
@@ -149,6 +196,7 @@ public final class TDDResultNotifier
       aJson.add ("message", StringHelper.getNotNull (sMessage));
       aJson.add ("tdd_instance_id", StringHelper.getNotNull (sTDDInstanceID));
       aJson.add ("tdd_type", StringHelper.getNotNull (sTDDType));
+      aJson.add ("tdd_issued", StringHelper.getNotNull (sTDDIssued));
 
       final HttpRequest.Builder aBuilder = HttpRequest.newBuilder ()
                                                       .uri (URI.create (sUrl))

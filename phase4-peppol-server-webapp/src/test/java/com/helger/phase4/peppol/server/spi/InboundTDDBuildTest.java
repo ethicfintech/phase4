@@ -16,18 +16,21 @@
  */
 package com.helger.phase4.peppol.server.spi;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import org.junit.Test;
 import org.w3c.dom.Document;
 
 import com.helger.peppol.uae.tdd.codelist.EUAETDDDocumentTypeCode;
+import com.helger.phase4.peppol.server.reporting.TDDIssueTime;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
 import com.helger.xml.serialize.read.DOMReader;
 
@@ -89,6 +92,35 @@ public final class InboundTDDBuildTest
   {
     _buildAndValidate ("pint-ae-creditnote.xml", false, false, EUAETDDDocumentTypeCode.SUBMIT);
     _buildAndValidate ("pint-ae-creditnote.xml", false, true, EUAETDDDocumentTypeCode.RESUBMIT);
+  }
+
+  @Test
+  public void testSameIssueTimeGivesTheSameDocument () throws Exception
+  {
+    // A TDD that is sent again must be the document of the first attempt,
+    // for the report and for the FAILED report
+    final OffsetDateTime aIssued = TDDIssueTime.parse ("2026-12-02T09:01:04.912Z");
+    for (final boolean bFailed : new boolean [] { false, true })
+    {
+      final EUAETDDDocumentTypeCode [] aType = new EUAETDDDocumentTypeCode [1];
+      final byte [] aFirst = StoringPeppolIncomingSBDHandlerSPI.buildInboundTDD (_read ("pint-ae-invoice.xml").getDocumentElement (),
+                                                                                 TRANSPORT_ID,
+                                                                                 bFailed,
+                                                                                 false,
+                                                                                 aType,
+                                                                                 aIssued);
+      Thread.sleep (5);
+      final byte [] aAgain = StoringPeppolIncomingSBDHandlerSPI.buildInboundTDD (_read ("pint-ae-invoice.xml").getDocumentElement (),
+                                                                                 TRANSPORT_ID,
+                                                                                 bFailed,
+                                                                                 false,
+                                                                                 aType,
+                                                                                 TDDIssueTime.parse (TDDIssueTime.format (aIssued)));
+      assertArrayEquals ("failed=" + bFailed + ": the second build differs from the first", aFirst, aAgain);
+      final String sTDD = new String (aFirst, StandardCharsets.UTF_8);
+      assertTrue ("failed=" + bFailed + ": issue time missing in\n" + sTDD, sTDD.contains (">09:01:04.912Z</"));
+      assertEquals ("failed=" + bFailed + " is not valid", 0, TDDValidation.getErrors (aFirst).size ());
+    }
   }
 
   @Test
