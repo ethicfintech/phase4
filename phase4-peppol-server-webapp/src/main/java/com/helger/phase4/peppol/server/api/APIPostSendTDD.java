@@ -32,7 +32,9 @@ import com.helger.json.JsonObject;
 import com.helger.mime.CMimeType;
 import com.helger.peppol.uae.tdd.codelist.EUAETDDDocumentTypeCode;
 import com.helger.phase4.logging.Phase4LoggerFactory;
+import com.helger.peppolid.IParticipantIdentifier;
 import com.helger.phase4.peppol.server.reporting.TDDIssueTime;
+import com.helger.phase4.peppol.server.reporting.TDDReporter;
 import com.helger.phase4.peppol.server.spi.StoringPeppolIncomingSBDHandlerSPI;
 import com.helger.photon.api.IAPIDescriptor;
 import com.helger.servlet.response.UnifiedResponse;
@@ -64,6 +66,12 @@ public final class APIPostSendTDD extends AbstractVerifyingAPIExecutor
   public static final String PARAM_FAILED = "failed";
   /** Request header with the issue time of the TDD, see {@link TDDIssueTime} */
   public static final String HEADER_TDD_ISSUED = "X-TDD-Issued";
+  /**
+   * Optional request header with the participant the TDD is reported for,
+   * e.g. <code>0235:1234567890</code>. Without it the party named in the
+   * document is used, see {@link TDDReporter}.
+   */
+  public static final String HEADER_TDD_REPORTER = "X-TDD-Reporter";
 
   private static final Logger LOGGER = Phase4LoggerFactory.getLogger (APIPostSendTDD.class);
 
@@ -107,6 +115,16 @@ public final class APIPostSendTDD extends AbstractVerifyingAPIExecutor
       throw new APIParamException (ex.getMessage ());
     }
 
+    final IParticipantIdentifier aReporter;
+    try
+    {
+      aReporter = TDDReporter.parse (aRequestScope.getRequest ().getHeader (HEADER_TDD_REPORTER));
+    }
+    catch (final IllegalArgumentException ex)
+    {
+      throw new APIParamException (ex.getMessage ());
+    }
+
     final Document aDoc = DOMReader.readXMLDOM (aPayloadBytes);
     if (aDoc == null || aDoc.getDocumentElement () == null)
       throw new APIParamException ("The payload is not well-formed XML");
@@ -132,7 +150,7 @@ public final class APIPostSendTDD extends AbstractVerifyingAPIExecutor
         final EUAETDDDocumentTypeCode eType = bWithdraw ? EUAETDDDocumentTypeCode.WITHDRAW
                                                         : bResubmit ? EUAETDDDocumentTypeCode.RESUBMIT
                                                                     : EUAETDDDocumentTypeCode.SUBMIT;
-        PeppolSender.sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, aIssued);
+        PeppolSender.sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, aIssued, aReporter);
       }
       else
       {
@@ -141,7 +159,8 @@ public final class APIPostSendTDD extends AbstractVerifyingAPIExecutor
                                                                                                  bFailed,
                                                                                                  sTDDInstanceID,
                                                                                                  bResubmit,
-                                                                                                 aIssued);
+                                                                                                 aIssued,
+                                                                                                 aReporter);
         sType = eType.getID ();
       }
       bSuccess = true;

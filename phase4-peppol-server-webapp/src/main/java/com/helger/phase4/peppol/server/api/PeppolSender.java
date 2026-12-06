@@ -72,7 +72,9 @@ import com.helger.phase4.peppol.Phase4PeppolSendingReport;
 import com.helger.phase4.peppol.server.storage.AS4ResponseStore;
 import com.helger.phase4.peppol.server.APConfig;
 import com.helger.phase4.peppol.server.reporting.TDDIssueTime;
+import com.helger.phase4.peppol.server.reporting.TDDBuyerTaxScheme;
 import com.helger.phase4.peppol.server.reporting.TDDPartyNames;
+import com.helger.phase4.peppol.server.reporting.TDDReporter;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
 import com.helger.phase4.peppol.server.validation.PintAERules;
 import com.helger.phase4.peppol.server.reporting.TDDResultNotifier;
@@ -376,6 +378,8 @@ public final class PeppolSender
         {
           final String sTDDTransportID = aSBDHIDHolder.isSet () ? aSBDHIDHolder.get () : UUID.randomUUID ().toString ();
           final Document aFinalDoc = aDoc;
+          // The TDD of the sender side is reported for the business that sent the document
+          final IParticipantIdentifier aTDDReporter = aSenderID;
           // The MLS of the tax authority refers to the TDD by this ID
           final String sTDDInstanceID = UUID.randomUUID ().toString ();
           // A later attempt must send the same document: the issue time is reported with the result
@@ -392,7 +396,8 @@ public final class PeppolSender
                                                 sTDDTransportID,
                                                 sTDDInstanceID,
                                                 EUAETDDDocumentTypeCode.SUBMIT,
-                                                aTDDIssued);
+                                                aTDDIssued,
+                                                aTDDReporter);
                               TDDResultNotifier.notifyResult (TDDResultNotifier.DIRECTION_OUTBOUND,
                                                               sEndUserID,
                                                               aFinalDoc.getDocumentElement (),
@@ -527,7 +532,7 @@ public final class PeppolSender
                                       @NonNull final String sTransportHeaderID,
                                       @NonNull final String sTDDInstanceID) throws Exception
   {
-    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, EUAETDDDocumentTypeCode.SUBMIT, null);
+    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, EUAETDDDocumentTypeCode.SUBMIT, null, null);
   }
 
   /**
@@ -553,7 +558,7 @@ public final class PeppolSender
                                       @NonNull final String sTDDInstanceID,
                                       @NonNull final EUAETDDDocumentTypeCode eType) throws Exception
   {
-    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, null);
+    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, null, null);
   }
 
   /**
@@ -582,7 +587,38 @@ public final class PeppolSender
                                       @NonNull final EUAETDDDocumentTypeCode eType,
                                       @Nullable final OffsetDateTime aIssued) throws Exception
   {
-    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, aIssued);
+    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, aIssued, null);
+  }
+
+  /**
+   * As {@link #sendOutboundTDD(Document, String, String, EUAETDDDocumentTypeCode, OffsetDateTime)},
+   * with the reporting party.
+   *
+   * @param aDoc
+   *        The UBL Invoice or CreditNote document
+   * @param sTransportHeaderID
+   *        The SBDH instance identifier of the invoice
+   * @param sTDDInstanceID
+   *        The SBDH instance identifier to use for the TDD
+   * @param eType
+   *        SUBMIT, RESUBMIT or WITHDRAW
+   * @param aIssued
+   *        The issue date and time of the TDD. <code>null</code> means now.
+   * @param aReporter
+   *        The participant that sent the document. <code>null</code> means
+   *        the sender named in the document, see {@link TDDReporter}.
+   * @throws Exception
+   *         if the TDD could not be built, is invalid, or was not accepted
+   *         with a valid AS4 receipt
+   */
+  public static void sendOutboundTDD (@NonNull final Document aDoc,
+                                      @NonNull final String sTransportHeaderID,
+                                      @NonNull final String sTDDInstanceID,
+                                      @NonNull final EUAETDDDocumentTypeCode eType,
+                                      @Nullable final OffsetDateTime aIssued,
+                                      @Nullable final IParticipantIdentifier aReporter) throws Exception
+  {
+    _sendOutboundTDD (aDoc, sTransportHeaderID, sTDDInstanceID, eType, aIssued, aReporter);
   }
 
   /**
@@ -628,6 +664,34 @@ public final class PeppolSender
                                             @NonNull final EUAETDDDocumentTypeCode eType,
                                             @Nullable final OffsetDateTime aIssued) throws Exception
   {
+    return buildOutboundTDD (aDoc, sTransportHeaderID, eType, aIssued, null);
+  }
+
+  /**
+   * Build the AE Tax Data Document for a sent invoice or credit note with a
+   * given issue time and reporting party. Nothing is sent.
+   *
+   * @param aDoc
+   *        The UBL Invoice or CreditNote document
+   * @param sTransportHeaderID
+   *        The SBDH instance identifier of the invoice
+   * @param eType
+   *        SUBMIT, RESUBMIT or WITHDRAW
+   * @param aIssued
+   *        The issue date and time of the TDD. <code>null</code> means now.
+   * @param aReporter
+   *        The participant that sent the document. <code>null</code> means
+   *        the sender named in the document, see {@link TDDReporter}.
+   * @return The serialized Tax Data Document
+   * @throws Exception
+   *         if the TDD could not be built
+   */
+  static byte @NonNull [] buildOutboundTDD (@NonNull final Document aDoc,
+                                            @NonNull final String sTransportHeaderID,
+                                            @NonNull final EUAETDDDocumentTypeCode eType,
+                                            @Nullable final OffsetDateTime aIssued,
+                                            @Nullable final IParticipantIdentifier aReporter) throws Exception
+  {
     final String sSeatID = APConfig.getMyPeppolSeatID ();
     final Element aUBLElement = aDoc.getDocumentElement ();
 
@@ -647,7 +711,8 @@ public final class PeppolSender
 
     final String sTDDReceiverStr = APConfig.getAETDDReceiver ();
     final IParticipantIdentifier aTDDReceiver = new SimpleParticipantIdentifier ("iso6523-actorid-upis", sTDDReceiverStr);
-    final IParticipantIdentifier aSenderID = PeppolIdentifierFactory.INSTANCE.createParticipantIdentifierWithDefaultScheme ("0235:" + sSeatID);
+    // The business the report is made for: the sender of the document (C1), never the Access Point
+    final IParticipantIdentifier aSenderID = TDDReporter.resolve (aUBLElement, true, aReporter);
 
     final PeppolUAETDD10Builder aTDDBuilder = new PeppolUAETDD10Builder ().documentTypeCode (eType)
                                                                           .reporterRole (EUAETDDReporterRole.SENDER)
@@ -718,6 +783,9 @@ public final class PeppolSender
     // Seller and buyer name (ibr-tdd-58, ibr-tdd-60)
     TDDPartyNames.applyFromInvoice (aTDD, aInvoiceRef[0]);
     TDDPartyNames.applyFromCreditNote (aTDD, aCreditNoteRef[0]);
+    // Tax scheme code of the buyer tax identifier (ibt-048-1)
+    TDDBuyerTaxScheme.applyFromInvoice (aTDD, aInvoiceRef[0]);
+    TDDBuyerTaxScheme.applyFromCreditNote (aTDD, aCreditNoteRef[0]);
 
     final byte [] aTDDBytes = new PeppolUAETDD10Marshaller ().getAsBytes (aTDD);
     if (aTDDBytes == null)
@@ -731,15 +799,16 @@ public final class PeppolSender
                                         @NonNull final String sTransportHeaderID,
                                         @NonNull final String sTDDInstanceID,
                                         @NonNull final EUAETDDDocumentTypeCode eType,
-                                        @Nullable final OffsetDateTime aIssued) throws Exception
+                                        @Nullable final OffsetDateTime aIssued,
+                                        @Nullable final IParticipantIdentifier aReporter) throws Exception
   {
     final String sSeatID = APConfig.getMyPeppolSeatID ();
     final IParticipantIdentifier aTDDReceiver = new SimpleParticipantIdentifier ("iso6523-actorid-upis",
                                                                                  APConfig.getAETDDReceiver ());
-    final IParticipantIdentifier aSenderID = PeppolIdentifierFactory.INSTANCE.createParticipantIdentifierWithDefaultScheme ("0235:" +
-                                                                                                                            sSeatID);
+    // The TDD is sent in the name of the business it is reported for (C1)
+    final IParticipantIdentifier aSenderID = TDDReporter.resolve (aDoc.getDocumentElement (), true, aReporter);
 
-    final byte [] aTDDBytes = buildOutboundTDD (aDoc, sTransportHeaderID, eType, aIssued);
+    final byte [] aTDDBytes = buildOutboundTDD (aDoc, sTransportHeaderID, eType, aIssued, aSenderID);
     AS4ResponseStore.storeDocument ("tdd-outbound", sTDDInstanceID, aTDDBytes);
     // The TDD is validated before it is sent (UAE solution architecture)
     TDDValidation.assertValid (aTDDBytes);

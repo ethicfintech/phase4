@@ -80,7 +80,9 @@ import com.helger.phase4.peppol.server.api.PeppolSender;
 import com.helger.phase4.peppol.server.APConfig;
 import com.helger.phase4.peppol.server.reporting.MLSResultNotifier;
 import com.helger.phase4.peppol.server.reporting.TDDIssueTime;
+import com.helger.phase4.peppol.server.reporting.TDDBuyerTaxScheme;
 import com.helger.phase4.peppol.server.reporting.TDDPartyNames;
+import com.helger.phase4.peppol.server.reporting.TDDReporter;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
 import com.helger.phase4.peppol.server.reporting.TDDResultNotifier;
 import com.helger.phase4.peppol.server.storage.StorageHelper;
@@ -431,12 +433,14 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                               final Element aFinalUBLElement = aTaskDoc.getDocumentElement ();
                               try
                               {
+                                // The TDD of the receiver side is reported for the business that received the document
                                 final EUAETDDDocumentTypeCode eTDDType = _sendTDD (aFinalUBLElement,
                                                                                    sTransportHeaderID,
                                                                                    bValidationFailed,
                                                                                    sTDDInstanceID,
                                                                                    false,
-                                                                                   aTDDIssued);
+                                                                                   aTDDIssued,
+                                                                                   aPeppolSBD.getReceiverAsIdentifier ());
                                 TDDResultNotifier.notifyResult (TDDResultNotifier.DIRECTION_INBOUND,
                                                                 sReceiverURI,
                                                                 aFinalUBLElement,
@@ -606,8 +610,9 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                  @NonNull final List <String []> aValidationErrors) throws Exception
   {
     final String sSeatID = APConfig.getMyPeppolSeatID ();
-    final IParticipantIdentifier aSenderID = PeppolIdentifierFactory.INSTANCE.createParticipantIdentifierWithDefaultScheme ("0235:" +
-                                                                                                                            sSeatID);
+    // An MLS is exchanged between service providers: the sender is our service provider ID (scheme 0242)
+    final IParticipantIdentifier aSenderID = PeppolIdentifierFactory.INSTANCE.createParticipantIdentifierWithDefaultScheme ("0242:" +
+                                                                                                                            sSeatID.substring (3));
 
     // Build PEPPOL eDEC MLS (Message Level Status) ApplicationResponse
     final String sDocRefID = sOriginalInstanceID != null ? sOriginalInstanceID : UUID.randomUUID ().toString ();
@@ -742,7 +747,7 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                                         final boolean bValidationFailed,
                                                         @NonNull final String sTDDInstanceID) throws Exception
   {
-    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, false, null);
+    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, false, null, null);
   }
 
   /**
@@ -772,7 +777,7 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                                         @NonNull final String sTDDInstanceID,
                                                         final boolean bResubmit) throws Exception
   {
-    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, bResubmit, null);
+    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, bResubmit, null, null);
   }
 
   /**
@@ -806,7 +811,42 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                                         final boolean bResubmit,
                                                         @Nullable final OffsetDateTime aIssued) throws Exception
   {
-    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, bResubmit, aIssued);
+    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, bResubmit, aIssued, null);
+  }
+
+  /**
+   * As {@link #sendInboundTDD(Element, String, boolean, String, boolean, OffsetDateTime)},
+   * with the reporting party.
+   *
+   * @param aUBLElement
+   *        The UBL Invoice or CreditNote root element
+   * @param sTransportHeaderID
+   *        The SBDH instance identifier of the invoice
+   * @param bValidationFailed
+   *        <code>true</code> to report the document as FAILED
+   * @param sTDDInstanceID
+   *        The SBDH instance identifier to use for the TDD
+   * @param bResubmit
+   *        <code>true</code> to send a report of the type RESUBMIT
+   * @param aIssued
+   *        The issue date and time of the TDD. <code>null</code> means now.
+   * @param aReporter
+   *        The participant that received the document. <code>null</code>
+   *        means the receiver named in the document, see {@link TDDReporter}.
+   * @return The TDD document type that was sent with a valid AS4 receipt.
+   * @throws Exception
+   *         If the TDD could not be built or was not accepted.
+   */
+  @NonNull
+  public static EUAETDDDocumentTypeCode sendInboundTDD (@NonNull final Element aUBLElement,
+                                                        @NonNull final String sTransportHeaderID,
+                                                        final boolean bValidationFailed,
+                                                        @NonNull final String sTDDInstanceID,
+                                                        final boolean bResubmit,
+                                                        @Nullable final OffsetDateTime aIssued,
+                                                        @Nullable final IParticipantIdentifier aReporter) throws Exception
+  {
+    return _sendTDD (aUBLElement, sTransportHeaderID, bValidationFailed, sTDDInstanceID, bResubmit, aIssued, aReporter);
   }
 
   /**
@@ -865,6 +905,40 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                            final EUAETDDDocumentTypeCode @NonNull [] aTypeOut,
                                            @Nullable final OffsetDateTime aIssued) throws Exception
   {
+    return buildInboundTDD (aUBLElement, sTransportHeaderID, bValidationFailed, bResubmit, aTypeOut, aIssued, null);
+  }
+
+  /**
+   * Build the AE Tax Data Document for a received invoice or credit note with
+   * a given issue time and reporting party. Nothing is sent.
+   *
+   * @param aUBLElement
+   *        The UBL Invoice or CreditNote root element
+   * @param sTransportHeaderID
+   *        The SBDH instance identifier of the invoice
+   * @param bValidationFailed
+   *        <code>true</code> to report the document as FAILED
+   * @param bResubmit
+   *        <code>true</code> to build a report of the type RESUBMIT
+   * @param aTypeOut
+   *        Receives, at index 0, the type of the TDD that was built.
+   * @param aIssued
+   *        The issue date and time of the TDD. <code>null</code> means now.
+   * @param aReporter
+   *        The participant that received the document. <code>null</code>
+   *        means the receiver named in the document, see {@link TDDReporter}.
+   * @return The serialized Tax Data Document
+   * @throws Exception
+   *         if the TDD could not be built
+   */
+  static byte @NonNull [] buildInboundTDD (@NonNull final Element aUBLElement,
+                                           @NonNull final String sTransportHeaderID,
+                                           final boolean bValidationFailed,
+                                           final boolean bResubmit,
+                                           final EUAETDDDocumentTypeCode @NonNull [] aTypeOut,
+                                           @Nullable final OffsetDateTime aIssued,
+                                           @Nullable final IParticipantIdentifier aReporter) throws Exception
+  {
     // The time is fixed once so that the report and the FAILED fallback carry the same one
     final OffsetDateTime aIssueDT = aIssued != null ? aIssued : TDDIssueTime.now ();
     // The type of a report that is not FAILED
@@ -892,14 +966,13 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
     final String sTDDReceiverStr = APConfig.getAETDDReceiver ();
     final IParticipantIdentifier aTDDReceiver = new SimpleParticipantIdentifier ("iso6523-actorid-upis", sTDDReceiverStr);
 
-    // C4 = us (the receiving AP), scheme 0235
-    final IParticipantIdentifier aSenderID = PeppolIdentifierFactory.INSTANCE.createParticipantIdentifierWithDefaultScheme ("0235:" +
-                                                                                                                            sSeatID);
+    // The business the report is made for: the receiver of the document (C4), never the Access Point
+    final IParticipantIdentifier aSenderID = TDDReporter.resolve (aUBLElement, false, aReporter);
 
     // Build TDD
     final PeppolUAETDD10Builder aTDDBuilder = new PeppolUAETDD10Builder ().documentTypeCode (eReportType)
                                                                           .reporterRole (EUAETDDReporterRole.RECEIVER)
-                                                                          // C4 = us (receiving AP)
+                                                                          // C4 = the business that received the document
                                                                           .reportingParty (aSenderID)
                                                                           // C5 = Tax Authority
                                                                           .receivingParty (new SimpleParticipantIdentifier ("iso6523-actorid-upis", sTDDReceiverStr))
@@ -984,6 +1057,9 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
       // Seller and buyer name (ibr-tdd-58, ibr-tdd-60)
       TDDPartyNames.applyFromInvoice (aTDD, aInvoiceRef[0]);
       TDDPartyNames.applyFromCreditNote (aTDD, aCreditNoteRef[0]);
+      // Tax scheme code of the buyer tax identifier (ibt-048-1)
+      TDDBuyerTaxScheme.applyFromInvoice (aTDD, aInvoiceRef[0]);
+      TDDBuyerTaxScheme.applyFromCreditNote (aTDD, aCreditNoteRef[0]);
     }
     else
     {
@@ -1030,15 +1106,15 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                                    final boolean bValidationFailed,
                                                    @NonNull final String sTDDInstanceID,
                                                    final boolean bResubmit,
-                                                   @Nullable final OffsetDateTime aIssued) throws Exception
+                                                   @Nullable final OffsetDateTime aIssued,
+                                                   @Nullable final IParticipantIdentifier aReporter) throws Exception
   {
     final String sSeatID = APConfig.getMyPeppolSeatID ();
     // C5 = Tax Authority (testbed or production FTA)
     final IParticipantIdentifier aTDDReceiver = new SimpleParticipantIdentifier ("iso6523-actorid-upis",
                                                                                  APConfig.getAETDDReceiver ());
-    // C4 = us (the receiving AP), scheme 0235
-    final IParticipantIdentifier aSenderID = PeppolIdentifierFactory.INSTANCE.createParticipantIdentifierWithDefaultScheme ("0235:" +
-                                                                                                                            sSeatID);
+    // The TDD is sent in the name of the business it is reported for (C4)
+    final IParticipantIdentifier aSenderID = TDDReporter.resolve (aUBLElement, false, aReporter);
 
     final EUAETDDDocumentTypeCode [] aTypeOut = new EUAETDDDocumentTypeCode [1];
     final byte [] aTDDBytes = buildInboundTDD (aUBLElement,
@@ -1046,7 +1122,8 @@ public class StoringPeppolIncomingSBDHandlerSPI implements IPhase4PeppolIncoming
                                                bValidationFailed,
                                                bResubmit,
                                                aTypeOut,
-                                               aIssued);
+                                               aIssued,
+                                               aSenderID);
     final EUAETDDDocumentTypeCode eTDDType = aTypeOut[0];
     // The TDD is validated before it is sent (UAE solution architecture)
     AS4ResponseStore.storeDocument ("tdd-inbound", sTDDInstanceID, aTDDBytes);

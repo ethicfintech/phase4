@@ -25,12 +25,15 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.Test;
 import org.w3c.dom.Document;
 
 import com.helger.peppol.uae.tdd.codelist.EUAETDDDocumentTypeCode;
 import com.helger.phase4.peppol.server.reporting.TDDIssueTime;
+import com.helger.phase4.peppol.server.reporting.TDDReporter;
 import com.helger.phase4.peppol.server.reporting.TDDValidation;
 import com.helger.xml.serialize.read.DOMReader;
 
@@ -120,6 +123,43 @@ public final class InboundTDDBuildTest
       final String sTDD = new String (aFirst, StandardCharsets.UTF_8);
       assertTrue ("failed=" + bFailed + ": issue time missing in\n" + sTDD, sTDD.contains (">09:01:04.912Z</"));
       assertEquals ("failed=" + bFailed + " is not valid", 0, TDDValidation.getErrors (aFirst).size ());
+    }
+  }
+
+  private static String _reportingParty (final byte [] aTDD)
+  {
+    final String sTDD = new String (aTDD, StandardCharsets.UTF_8);
+    final Matcher aMatcher = Pattern.compile ("ReportingParty>\\s*<[^>]*EndpointID schemeID=\"([^\"]+)\">([^<]+)<")
+                                    .matcher (sTDD);
+    assertTrue ("No reporting party in\n" + sTDD, aMatcher.find ());
+    return aMatcher.group (1) + ":" + aMatcher.group (2);
+  }
+
+  @Test
+  public void testReportingPartyIsTheReceiverOfTheDocument () throws Exception
+  {
+    // The report is made for the business that received the invoice (the buyer), not for the
+    // Access Point and not for the seller - for the report and for the FAILED report
+    for (final boolean bFailed : new boolean [] { false, true })
+    {
+      final EUAETDDDocumentTypeCode [] aType = new EUAETDDDocumentTypeCode [1];
+      final byte [] aTDD = StoringPeppolIncomingSBDHandlerSPI.buildInboundTDD (_read ("pint-ae-invoice.xml").getDocumentElement (),
+                                                                               TRANSPORT_ID,
+                                                                               bFailed,
+                                                                               false,
+                                                                               aType);
+      assertEquals ("failed=" + bFailed, "0235:1234560002", _reportingParty (aTDD));
+
+      // The participant of the transmission has priority over the content of the document
+      final byte [] aGiven = StoringPeppolIncomingSBDHandlerSPI.buildInboundTDD (_read ("pint-ae-invoice.xml").getDocumentElement (),
+                                                                                 TRANSPORT_ID,
+                                                                                 bFailed,
+                                                                                 false,
+                                                                                 aType,
+                                                                                 null,
+                                                                                 TDDReporter.parse ("0235:1234567890"));
+      assertEquals ("failed=" + bFailed, "0235:1234567890", _reportingParty (aGiven));
+      assertEquals ("failed=" + bFailed + " is not valid", 0, TDDValidation.getErrors (aGiven).size ());
     }
   }
 
