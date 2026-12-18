@@ -33,17 +33,44 @@ GATEWAY_OPTS="-Dphase4.webhook.url=http://172.17.0.1:8888/peppol/webhook -Dpeppo
 PLAIN_HTTP_PORTS=close
 
 # ── 1. PHP application ──────────────────────────────────────────────────────
+# Runs the database updates and reports the real result. "spark migrate" ends with exit code 0
+# even when an update failed, so the text it prints is checked as well.
+run_migrations() {
+  local out rc=0
+  out=$(sudo -u www-data php8.2 spark migrate --all 2>&1) || rc=$?
+  echo "$out"
+  if [ $rc -ne 0 ]; then return 1; fi
+  if echo "$out" | grep -q 'Migration failed'; then return 1; fi
+  if echo "$out" | grep -q 'Migrations complete\.'; then return 0; fi
+  return 1
+}
+
+# composer needs a home directory, and none is set while this script runs at first boot
+export HOME=/root COMPOSER_ALLOW_SUPERUSER=1
 (
   set -e
   cd /var/www/einvoicing
-  sudo -u ubuntu git fetch origin master
+  # The code comes from GitHub; try a few times before giving up on a short network problem
+  for try in 1 2 3 4 5; do
+    sudo -u ubuntu git fetch origin master && break
+    [ $try -lt 5 ] || { echo "git fetch failed 5 times"; exit 1; }
+    sleep 15
+  done
   sudo -u ubuntu git reset --hard origin/master
-  composer install --no-dev --optimize-autoloader --no-interaction 2>/dev/null || true
+  composer install --no-dev --optimize-autoloader --no-interaction --no-progress
   chown -R www-data:www-data writable/
   chmod -R 775 writable/
-  sudo -u www-data php8.2 spark migrate --all 2>/dev/null || true
+  run_migrations || exit 1
   systemctl reload php8.2-fpm
-) && echo "$(date) - app updated" || echo "$(date) - ERROR: app update failed"
+)
+# (the block above is not part of an "&&" list on purpose: only then does "set -e" stop it at the first error)
+if [ $? -eq 0 ]; then
+  PORTAL_OK=yes
+  echo "$(date) - app updated: $(cd /var/www/einvoicing && sudo -u ubuntu git rev-parse --short HEAD)"
+else
+  PORTAL_OK=no
+  echo "$(date) - ERROR: app update failed"
+fi
 
 # ── 1b. Invoice job queue worker - every minute as www-data ─────────────────
 cat > /etc/cron.d/einvoicing-queue <<'CRON'
@@ -52,6 +79,15 @@ cat > /etc/cron.d/einvoicing-queue <<'CRON'
 CRON
 chown root:root /etc/cron.d/einvoicing-queue
 chmod 644 /etc/cron.d/einvoicing-queue
+
+# A portal whose set-up failed must not receive visitors and must not process the queue.
+# With PHP stopped, nginx answers 502 on the portal port, the load balancer's health check fails,
+# the replacement of servers stops, and the servers that were running before keep serving.
+if [ "$PORTAL_OK" != "yes" ]; then
+  systemctl disable --now php8.2-fpm
+  rm -f /etc/cron.d/einvoicing-queue
+  echo "$(date) - portal is switched OFF on this server (PHP stopped, no queue worker)"
+fi
 
 # ── 1c. HTTPS between the load balancer and this server ─────────────────────
 # A new private key and certificate are created on every new server; nothing is shared between
