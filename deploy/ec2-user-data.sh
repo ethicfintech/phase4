@@ -283,4 +283,73 @@ if [ "$PLAIN_HTTP_PORTS" = "close" ]; then
 fi
 (cd /home/ubuntu/phoss-smp && docker compose up -d) || echo "$(date) - ERROR: SMP start failed"
 
+# ── 4. Gateway files that must outlive this server are copied to S3 ─────────
+# The gateway's folder (/home/ubuntu/data) is on this server's own disk and is deleted with the
+# server. Every 5 minutes, and once more while the server shuts down, the message copies and the
+# small audit, report and statistics folders are copied to a private S3 bucket, under this
+# server's ID. The servers can only add files there: they cannot read, change or delete them.
+GATEWAY_DATA_BUCKET=ethicfin-test-gateway-data-80d1c6ef
+cat > /usr/local/bin/gateway-data-to-s3 <<'SYNC'
+#!/bin/bash
+# Copies the gateway's files that must outlive this server to S3: the message copies of today
+# and yesterday, and the small audit, report and statistics folders. It only adds and updates
+# files in S3; it never deletes anything there or here.
+#   gateway-data-to-s3              normal run (cron, every 5 minutes; and once at shutdown)
+#   gateway-data-to-s3 2026/12/10   also copy the message copies of that day
+BUCKET=@@BUCKET@@
+REGION=ap-south-1
+DATA=/home/ubuntu/data
+export PATH=$PATH:/snap/bin
+exec 9>/run/gateway-data-to-s3.lock
+flock -w 120 9 || exit 0     # one run at a time
+TOKEN=$(curl -s -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+ID=$(curl -s -m 3 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+case "$ID" in i-*) ;; *) ID=$(hostname) ;; esac
+TARGET=s3://$BUCKET/$ID
+rc=0
+for day in $(date -u +%Y/%m/%d) $(date -u -d yesterday +%Y/%m/%d) "$@"; do
+  [ -d "$DATA/as4dump/$day" ] || continue
+  aws s3 sync --region $REGION --only-show-errors "$DATA/as4dump/$day" "$TARGET/as4dump/$day" || rc=1
+done
+for folder in audits peppol-reports statistics; do
+  [ -d "$DATA/$folder" ] || continue
+  aws s3 sync --region $REGION --only-show-errors "$DATA/$folder" "$TARGET/$folder" || rc=1
+done
+if [ $rc -eq 0 ]; then date -u +%FT%TZ > /run/gateway-data-to-s3.last-ok
+else echo "$(date -u +%FT%TZ) copy to $TARGET failed" >> /var/log/gateway-data-to-s3.log; fi
+exit $rc
+SYNC
+sed -i "s/@@BUCKET@@/$GATEWAY_DATA_BUCKET/" /usr/local/bin/gateway-data-to-s3
+chmod 755 /usr/local/bin/gateway-data-to-s3
+
+cat > /etc/cron.d/gateway-data-to-s3 <<'CRON'
+*/5 * * * * root /usr/local/bin/gateway-data-to-s3 >/dev/null 2>&1
+CRON
+chmod 644 /etc/cron.d/gateway-data-to-s3
+
+# The last copy at shutdown. The unit is ordered before Docker and after the network, so at
+# shutdown it runs when the gateway has already stopped and the network is still there.
+cat > /etc/systemd/system/gateway-data-last-copy.service <<'UNIT'
+[Unit]
+Description=Last copy of the gateway files to S3 before this server stops
+Before=docker.service
+After=network-online.target snapd.service snapd.mounts.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/gateway-data-to-s3
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now gateway-data-last-copy.service \
+  && /usr/local/bin/gateway-data-to-s3 \
+  && echo "$(date) - gateway files are copied to s3://$GATEWAY_DATA_BUCKET every 5 minutes and at shutdown" \
+  || echo "$(date) - ERROR: the copy of the gateway files to S3 is not working"
+
 echo "$(date) - User Data script complete!"
