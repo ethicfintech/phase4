@@ -299,7 +299,11 @@ cat > /usr/local/bin/gateway-data-to-s3 <<'SYNC'
 BUCKET=@@BUCKET@@
 REGION=ap-south-1
 DATA=/home/ubuntu/data
-export PATH=$PATH:/snap/bin
+# The AWS CLI is a snap, and a snap command cannot be started while the system shuts down,
+# so its program file is called directly.
+AWS=/snap/aws-cli/current/bin/aws
+[ -x $AWS ] || { export PATH=$PATH:/snap/bin; AWS=aws; }
+LOG=/var/log/gateway-data-to-s3.log
 exec 9>/run/gateway-data-to-s3.lock
 flock -w 120 9 || exit 0     # one run at a time
 TOKEN=$(curl -s -m 3 -X PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
@@ -309,14 +313,15 @@ TARGET=s3://$BUCKET/$ID
 rc=0
 for day in $(date -u +%Y/%m/%d) $(date -u -d yesterday +%Y/%m/%d) "$@"; do
   [ -d "$DATA/as4dump/$day" ] || continue
-  aws s3 sync --region $REGION --only-show-errors "$DATA/as4dump/$day" "$TARGET/as4dump/$day" || rc=1
+  $AWS s3 sync --region $REGION --only-show-errors "$DATA/as4dump/$day" "$TARGET/as4dump/$day" 2>>$LOG || rc=1
 done
 for folder in audits peppol-reports statistics; do
   [ -d "$DATA/$folder" ] || continue
-  aws s3 sync --region $REGION --only-show-errors "$DATA/$folder" "$TARGET/$folder" || rc=1
+  $AWS s3 sync --region $REGION --only-show-errors "$DATA/$folder" "$TARGET/$folder" 2>>$LOG || rc=1
 done
-if [ $rc -eq 0 ]; then date -u +%FT%TZ > /run/gateway-data-to-s3.last-ok
-else echo "$(date -u +%FT%TZ) copy to $TARGET failed" >> /var/log/gateway-data-to-s3.log; fi
+if [ $rc -eq 0 ]; then date -u +%FT%TZ > /run/gateway-data-to-s3.last-ok; fi
+# one line per failed copy, and one per copy at shutdown (COPY_REASON is set by the systemd unit)
+if [ $rc -ne 0 ] || [ -n "$COPY_REASON" ]; then echo "$(date -u +%FT%TZ) ${COPY_REASON:-periodic} copy to $TARGET: rc=$rc" >> $LOG; fi
 exit $rc
 SYNC
 sed -i "s/@@BUCKET@@/$GATEWAY_DATA_BUCKET/" /usr/local/bin/gateway-data-to-s3
@@ -340,6 +345,7 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/bin/true
+Environment=COPY_REASON=shutdown
 ExecStop=/usr/local/bin/gateway-data-to-s3
 TimeoutStopSec=180
 
