@@ -32,8 +32,8 @@ GATEWAY_ENV_FILE=/home/ubuntu/certs/gateway.env
 
 # Portal release: a packed copy of one commit of ef-api-central with its production dependencies
 RELEASE_BUCKET=ethicfin-prod-releases-0947246e
-PORTAL_RELEASE=ef-api-central-2051567.tar.gz
-PORTAL_SHA256=b32e649a62d7f2bfad29072a3ab717703621bf29019232eb2953bf1184922f23
+PORTAL_RELEASE=ef-api-central-09518f2.tar.gz
+PORTAL_SHA256=61d6413166e8bef8bd5c8d4a5655a6b5144023c4f14c10b0cb8c6323e62a8d25
 PORTAL_SETTINGS=/ethicfin/prod/portal/env
 PORTAL_DIR=/var/www/einvoicing
 
